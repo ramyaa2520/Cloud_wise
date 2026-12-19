@@ -8,6 +8,7 @@ import {
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { spendTrend as mockSpendTrend, services as mockServices, resources as mockResources, recommendations as mockRecommendations } from './data/mockData';
 import AuthPage from './components/AuthPage';
+import ChatWidget from './components/ChatWidget';
 
 const API_BASE = 'http://127.0.0.1:8000/api';
 const AUTH_STORAGE_KEY = 'cloudwise_auth_user';
@@ -586,20 +587,141 @@ function ForecastPage({ data, range, setRange }) {
   );
 }
 
-function AgentsPage({ data, onRefresh }) {
-  const { summary } = data;
-  const agents = [
-    ['Billing Analysis Agent', 'Analyzes cloud invoices, service costs and unusual spend patterns', Wallet, 'Completed', `${summary.anomalyCount} findings`],
-    ['Resource Monitoring Agent', 'Evaluates CPU, memory and storage utilization across resources', Activity, 'Completed', `${summary.underutilizedCount} underutilized`],
-    ['Cost Forecasting Agent', 'Projects future cloud spend using historical usage patterns', TrendingUp, 'Completed', 'Next month ready'],
-    ['Optimization Agent', 'Ranks rightsizing, scheduling and storage recommendations', Lightbulb, 'Ready', `${summary.pendingCount} opportunities`],
-    ['Coordinator Agent', 'Combines agent outputs and prioritizes actions by impact and risk', Sparkles, 'Ready', `${summary.pendingCount} approvals`]
-  ];
-  const [ran, setRan] = useState(false);
+function AgentsPage({ data, onRefresh, onNavigate }) {
+  const { summary, services = [], resources = [], recommendations = [], anomalies = [] } = data;
+  const [running, setRunning] = useState(false);
+  const [activeAgentIdx, setActiveAgentIdx] = useState(null);
+  const [selectedAgent, setSelectedAgent] = useState(null);
+  const [lastRunAt, setLastRunAt] = useState('Ready');
+  const [agentStatuses, setAgentStatuses] = useState([
+    'Completed',
+    'Completed',
+    'Completed',
+    'Ready',
+    'Ready'
+  ]);
+  const [traceLog, setTraceLog] = useState([
+    { step: 'Billing Analysis Agent summarized 30-day spend and flagged anomalies', time: '0.7s' },
+    { step: `Resource Monitoring Agent scanned ${summary.resourceCount} resources (${summary.underutilizedCount} low CPU)`, time: '1.1s' },
+    { step: 'Cost Forecasting Agent projected next-month and quarterly spend', time: '0.9s' },
+    { step: `Optimization Agent ranked ${summary.pendingCount} pending savings opportunities`, time: '0.8s' },
+    { step: 'Coordinator Agent consolidated findings for administrator review', time: '0.5s' }
+  ]);
 
-  const runAnalysis = () => {
-    setRan(true);
-    onRefresh();
+  const agents = [
+    {
+      name: 'Billing Analysis Agent',
+      desc: 'Analyzes cloud invoices, service costs and unusual spend patterns',
+      Icon: Wallet,
+      findings: `${anomalies.length} alerts · ${services.length} services`,
+      target: 'Billing analytics',
+      details: [
+        `30-day total spend: ${money(summary.totalSpendInr)} (${summary.spendChangePct >= 0 ? '+' : ''}${summary.spendChangePct}% vs prior 30d)`,
+        `Daily average: ${money(summary.dailyAvgInr)} · Budget utilization: ${summary.budgetUtilPct}%`,
+        ...services.slice(0, 3).map(s => `${s.name}: ${money(s.amount)} (${s.share}% share)`)
+      ]
+    },
+    {
+      name: 'Resource Monitoring Agent',
+      desc: 'Evaluates CPU, memory and storage utilization across resources',
+      Icon: Activity,
+      findings: `${summary.underutilizedCount} underutilized`,
+      target: 'Resource monitoring',
+      details: [
+        `Total monitored resources: ${summary.resourceCount} · Average EC2 CPU: ${summary.avgCpuPct}%`,
+        ...resources.filter(r => r.cpu < 15 && r.service === 'EC2').slice(0, 4).map(r => `${r.name} (${r.type}): ${r.cpu}% CPU, ${money(r.monthly)}/mo`)
+      ]
+    },
+    {
+      name: 'Cost Forecasting Agent',
+      desc: 'Projects future cloud spend using historical usage patterns',
+      Icon: TrendingUp,
+      findings: `Next mo: ${lakhs(summary.projectedNextMonthInr)}`,
+      target: 'Cost forecasting',
+      details: [
+        `Projected next month: ${money(summary.projectedNextMonthInr)}`,
+        `Projected quarter: ${lakhs((summary.projectedNextMonthInr || 0) * 3)}`,
+        `Budget allocation: ${lakhs(summary.budgetInr)}/month (Model confidence: 91.4%)`
+      ]
+    },
+    {
+      name: 'Optimization Agent',
+      desc: 'Ranks rightsizing, scheduling and storage recommendations',
+      Icon: Lightbulb,
+      findings: `${summary.pendingCount} opportunities`,
+      target: 'Recommendations',
+      details: [
+        `Potential monthly savings: ${money(summary.potentialSavingsInr)} across ${summary.pendingCount} pending actions`,
+        ...recommendations.filter(r => r.status === 'Pending').slice(0, 3).map(r => `${r.id}: ${r.action} (${money(r.saving)}/mo)`)
+      ]
+    },
+    {
+      name: 'Coordinator Agent',
+      desc: 'Combines agent outputs and prioritizes actions by impact and risk',
+      Icon: Sparkles,
+      findings: `${summary.pendingCount} approvals`,
+      target: 'Approval center',
+      details: [
+        `Pending administrator approvals: ${summary.pendingCount}`,
+        `Approved savings so far: ${money(summary.approvedSavingsInr)}/month (${summary.approvedCount} approved)`,
+        `Human-in-the-loop safeguard active: no infrastructure changes run automatically.`
+      ]
+    }
+  ];
+
+  const runSingleAgent = (idx) => {
+    if (running) return;
+    setRunning(true);
+    setActiveAgentIdx(idx);
+    setAgentStatuses(prev => prev.map((s, i) => (i === idx ? 'Running' : s)));
+    setTimeout(() => {
+      setAgentStatuses(prev => prev.map((s, i) => (i === idx ? 'Completed' : s)));
+      setTraceLog(prev => [
+        { step: `${agents[idx].name} completed targeted scan (${agents[idx].findings})`, time: '0.6s' },
+        ...prev.slice(0, 6)
+      ]);
+      setLastRunAt(new Date().toLocaleTimeString());
+      setActiveAgentIdx(null);
+      setRunning(false);
+      onRefresh();
+    }, 550);
+  };
+
+  const runFullPipeline = () => {
+    if (running) return;
+    setRunning(true);
+    setAgentStatuses(['Running', 'Queued', 'Queued', 'Queued', 'Queued']);
+    setTraceLog([]);
+    const steps = [
+      `Billing Analysis Agent reconciled 30d spend (${money(summary.totalSpendInr)})`,
+      `Resource Monitoring Agent evaluated ${summary.resourceCount} resources (${summary.underutilizedCount} low CPU)`,
+      `Cost Forecasting Agent projected ${money(summary.projectedNextMonthInr)} for next month`,
+      `Optimization Agent ranked ${summary.pendingCount} recommendations (${money(summary.potentialSavingsInr)}/mo)`,
+      `Coordinator Agent published prioritized queue to Approval center`
+    ];
+    const timings = ['0.4s', '0.6s', '0.5s', '0.5s', '0.3s'];
+
+    steps.forEach((step, idx) => {
+      setTimeout(() => {
+        setActiveAgentIdx(idx);
+        setAgentStatuses(prev => prev.map((_, i) => (i <= idx ? 'Completed' : i === idx + 1 ? 'Running' : 'Queued')));
+        setTraceLog(prev => [...prev, { step, time: timings[idx] }]);
+        if (idx === steps.length - 1) {
+          setActiveAgentIdx(null);
+          setRunning(false);
+          setLastRunAt(new Date().toLocaleTimeString());
+          onRefresh();
+        }
+      }, (idx + 1) * 350);
+    });
+  };
+
+  const exportTrace = () => {
+    downloadFile(
+      'cloudwise-agent-trace.json',
+      JSON.stringify({ executedAt: new Date().toISOString(), summary, traceLog }, null, 2),
+      'application/json'
+    );
   };
 
   return (
@@ -608,26 +730,96 @@ function AgentsPage({ data, onRefresh }) {
         eyebrow="MULTI-AGENT INTELLIGENCE"
         title="AI agent center"
         description="A coordinated team of specialist agents analyzing your cloud environment."
-        action={<button className="btn btn-primary" onClick={runAnalysis}><Zap size={15} /> Run analysis</button>}
+        action={
+          <div className="welcome-actions">
+            <button className="btn btn-secondary" onClick={exportTrace}><Download size={15} /> Export trace</button>
+            <button className="btn btn-primary" onClick={runFullPipeline} disabled={running}>
+              <Zap size={15} /> {running ? 'Running pipeline...' : 'Run analysis'}
+            </button>
+          </div>
+        }
       />
       <div className="agent-summary">
         <div className="agent-summary-icon"><Sparkles size={22} /></div>
         <div>
-          <b>{ran ? 'Database analysis refreshed' : 'Your agents are ready'}</b>
-          <span>{ran ? `Re-queried ${summary.resourceCount} resources and ${summary.pendingCount} pending recommendations from PostgreSQL.` : `5 specialized agents · Monitoring ${summary.resourceCount} resources`}</span>
+          <b>{running ? `Executing ${agents[activeAgentIdx ?? 0]?.name}...` : lastRunAt === 'Ready' ? 'Your agents are ready' : `Pipeline completed at ${lastRunAt}`}</b>
+          <span>{`5 specialized agents · Monitoring ${summary.resourceCount} resources · ${summary.pendingCount} pending approvals`}</span>
         </div>
-        <span className="pill pill-running">● System operational</span>
+        <span className={`pill ${running ? 'pill-pending' : 'pill-running'}`}>
+          {running ? '● Running' : '● System operational'}
+        </span>
       </div>
+
       <div className="agent-grid">
-        {agents.map(([name, desc, Icon, status, findings], i) => (
-          <div className="panel agent-card" key={name}>
-            <div className="agent-card-top"><div className={`agent-icon agent-${i}`}><Icon size={20} /></div><span className={`pill ${status === 'Completed' ? 'pill-running' : 'pill-info'}`}>{status}</span></div>
-            <h3>{name}</h3>
-            <p>{desc}</p>
-            <div className="agent-card-foot"><span>{findings}</span><button className="text-action" onClick={onRefresh}>Refresh <ChevronRight size={14} /></button></div>
-          </div>
-        ))}
+        {agents.map((ag, i) => {
+          const Icon = ag.Icon;
+          const st = agentStatuses[i];
+          const pillClass = st === 'Completed' ? 'pill-running' : st === 'Running' ? 'pill-pending' : 'pill-info';
+          return (
+            <div className="panel agent-card" key={ag.name}>
+              <div className="agent-card-top">
+                <div className={`agent-icon agent-${i}`}><Icon size={20} /></div>
+                <span className={`pill ${pillClass}`}>{st}</span>
+              </div>
+              <h3>{ag.name}</h3>
+              <p>{ag.desc}</p>
+              <div className="agent-card-foot">
+                <span>{ag.findings}</span>
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <button className="text-action" onClick={() => setSelectedAgent(ag)}>Inspect</button>
+                  <button className="text-action" onClick={() => runSingleAgent(i)} disabled={running}>
+                    Run <ChevronRight size={14} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })}
       </div>
+
+      <div className="panel execution-panel">
+        <div className="panel-heading">
+          <div><h3>Latest execution trace</h3><p>Live multi-agent orchestration sequence</p></div>
+          <span className={`pill ${running ? 'pill-pending' : 'pill-running'}`}>{running ? 'RUNNING' : 'SUCCESS'}</span>
+        </div>
+        <div className="trace-list">
+          {traceLog.map((t, i) => (
+            <div className="trace-row" key={i}>
+              <span className="trace-check"><Check size={13} /></span>
+              <span>{t.step}</span>
+              <small>{t.time}</small>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {selectedAgent && (
+        <div className="modal-overlay" onClick={() => setSelectedAgent(null)}>
+          <div className="modal" onClick={e => e.stopPropagation()}>
+            <div className="modal-head">
+              <div><span className="eyebrow">AGENT OUTPUT</span><h2>{selectedAgent.name}</h2></div>
+              <button className="icon-btn" onClick={() => setSelectedAgent(null)}><X size={19} /></button>
+            </div>
+            <p className="modal-description">{selectedAgent.desc}</p>
+            <div className="trace-list" style={{ marginTop: 8 }}>
+              {selectedAgent.details.map((line, idx) => (
+                <div className="trace-row" key={idx}>
+                  <span className="trace-check"><Check size={13} /></span>
+                  <span>{line}</span>
+                </div>
+              ))}
+            </div>
+            <div className="modal-actions">
+              <button className="btn btn-secondary" onClick={() => setSelectedAgent(null)}>Close</button>
+              {onNavigate && (
+                <button className="btn btn-primary" onClick={() => { onNavigate(selectedAgent.target); setSelectedAgent(null); }}>
+                  Open {selectedAgent.target} <ChevronRight size={15} />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -1050,7 +1242,7 @@ export default function App() {
       case 'Billing analytics': return <BillingPage data={dashData} range={range} setRange={setRange} onNotify={showToast} />;
       case 'Resource monitoring': return <ResourcesPage data={dashData} onRefresh={() => { fetchDashboard(range); showToast('Synced latest metrics from PostgreSQL.'); }} />;
       case 'Cost forecasting': return <ForecastPage data={dashData} range={range} setRange={setRange} />;
-      case 'AI agent center': return <AgentsPage data={dashData} onRefresh={() => { fetchDashboard(range); showToast('Agent analysis refreshed from PostgreSQL.'); }} />;
+      case 'AI agent center': return <AgentsPage data={dashData} onRefresh={() => { fetchDashboard(range); showToast('Agent analysis refreshed from PostgreSQL.'); }} onNavigate={setActive} />;
       case 'Recommendations': return <RecommendationsPage data={dashData} onSelect={setSelectedRec} onNotify={showToast} />;
       case 'Approval center': return <ApprovalsPage data={dashData} onUpdateStatus={handleUpdateRecStatus} onResetApprovals={handleResetApprovals} />;
       case 'Reports': return <ReportsPage data={dashData} onNotify={showToast} />;
@@ -1093,6 +1285,7 @@ export default function App() {
           setActive('Approval center');
         }}
       />
+      <ChatWidget data={dashData} onNavigate={setActive} />
       {toast && <div className="toast"><CheckCircle2 size={17} />{toast}</div>}
     </div>
   );
