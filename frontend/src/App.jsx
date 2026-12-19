@@ -20,6 +20,24 @@ function getInitials(name = 'Alex Smith') {
 const money = n => '₹' + Math.round(n || 0).toLocaleString('en-IN');
 const lakhs = n => `₹${((n || 0) / 100000).toFixed(2)}L`;
 
+function downloadFile(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function downloadCsv(filename, headers, rows) {
+  const escape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const csv = [headers.map(escape).join(','), ...rows.map(r => r.map(escape).join(','))].join('\r\n');
+  downloadFile(filename, csv, 'text/csv;charset=utf-8;');
+}
+
 const nav = [
   {
     label: 'WORKSPACE', items: [
@@ -88,7 +106,8 @@ function Sidebar({ active, setActive, mobileOpen, close, user, onLogout, pending
   );
 }
 
-function Header({ active, onMenu, dbLive }) {
+function Header({ active, onMenu, alerts = [], onNavigate, onDismissAlert }) {
+  const [open, setOpen] = useState(false);
   return (
     <header className="topbar">
       <div className="top-left">
@@ -99,9 +118,54 @@ function Header({ active, onMenu, dbLive }) {
       </div>
       <div className="top-actions">
         <div className="search-box"><Search size={15} /><input placeholder="Search resources, reports..." /><kbd>⌘ K</kbd></div>
-        <button className="icon-btn notification"><Bell size={18} /><i /></button>
-        <div className="top-divider" />
-        <div className="date-label"><span className="status-dot" /> {dbLive ? 'PostgreSQL live' : 'Demo environment'}</div>
+        <div className="notif-wrap">
+          <button
+            type="button"
+            className="icon-btn notification"
+            onClick={() => setOpen(v => !v)}
+            aria-label="Notifications"
+          >
+            <Bell size={18} />
+            {alerts.length > 0 && <span className="notif-badge">{alerts.length}</span>}
+          </button>
+          {open && (
+            <div className="notif-popover">
+              <div className="notif-head">
+                <b>Alerts & Notifications</b>
+                <span>{alerts.length} active</span>
+              </div>
+              <div className="notif-list">
+                {alerts.length === 0 ? (
+                  <p style={{ fontSize: 12, color: '#7f8b9f', padding: '14px 0' }}>All alerts acknowledged.</p>
+                ) : alerts.slice(0, 6).map((a, idx) => (
+                  <div className="alert-item" key={a.id || idx}>
+                    <div className={`alert-symbol ${a.severity || 'red'}`}>
+                      {a.severity === 'amber' ? <Clock3 size={15} /> : a.severity === 'blue' ? <Activity size={15} /> : <AlertTriangle size={15} />}
+                    </div>
+                    <div className="alert-item-main">
+                      <b>{a.title}</b>
+                      <span>{a.description}</span>
+                      <div className="alert-item-actions">
+                        <small>{a.day} · {a.service}</small>
+                      </div>
+                    </div>
+                    {onDismissAlert && (
+                      <button type="button" className="icon-btn" onClick={() => onDismissAlert(a.id)} title="Dismiss">
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="notif-foot">
+                <button className="text-action" onClick={() => { setOpen(false); onNavigate('Approval center'); }}>
+                  Review approvals <ChevronRight size={14} />
+                </button>
+                <button className="text-action" onClick={() => setOpen(false)}>Close</button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );
@@ -135,9 +199,9 @@ function SectionTitle({ eyebrow, title, description, action }) {
   );
 }
 
-function Dashboard({ setActive, openApproval, user, data, range, setRange, dbLive }) {
+function Dashboard({ setActive, openApproval, user, data, range, setRange, dbLive, alerts, onDismissAlert }) {
   const firstName = (user?.name || 'Alex').split(' ')[0];
-  const { summary, spendTrend, services, resources, anomalies } = data;
+  const { summary, spendTrend, services, resources } = data;
   const [bannerOpen, setBannerOpen] = useState(true);
 
   return (
@@ -167,6 +231,40 @@ function Dashboard({ setActive, openApproval, user, data, range, setRange, dbLiv
           <button className="banner-close" onClick={() => setBannerOpen(false)} aria-label="Dismiss"><X size={16} /></button>
         </div>
       )}
+
+      <div className="panel alerts-panel top-alerts-panel">
+        <div className="panel-heading">
+          <div><h3>Needs your attention</h3><p>Priority alerts & anomalies from PostgreSQL</p></div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="alert-count">{alerts.length}</span>
+            <button className="text-action" onClick={openApproval}>Go to approval center <ChevronRight size={14} /></button>
+          </div>
+        </div>
+        <div className="top-alerts-grid">
+          {alerts.slice(0, 4).map((a, idx) => (
+            <div className="alert-item" key={a.id || idx}>
+              <div className={`alert-symbol ${a.severity || 'red'}`}>
+                {a.severity === 'amber' ? <Clock3 size={16} /> : a.severity === 'blue' ? <Activity size={16} /> : <AlertTriangle size={16} />}
+              </div>
+              <div className="alert-item-main">
+                <b>{a.title}</b>
+                <span>{a.description}</span>
+                <div className="alert-item-actions">
+                  <small>{a.day} · {a.service}</small>
+                  <button className="text-action" onClick={() => setActive(a.target || 'Approval center')}>
+                    {a.target ? `View ${a.target}` : 'Review'} <ChevronRight size={13} />
+                  </button>
+                </div>
+              </div>
+              {onDismissAlert && (
+                <button type="button" className="icon-btn" onClick={() => onDismissAlert(a.id)} title="Dismiss alert">
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
 
       <div className="metric-grid">
         <Metric
@@ -270,50 +368,26 @@ function Dashboard({ setActive, openApproval, user, data, range, setRange, dbLiv
         </div>
       </div>
 
-      <div className="dashboard-grid lower-grid">
-        <div className="panel resource-panel">
-          <div className="panel-heading">
-            <div><h3>Resource utilization</h3><p>7-day average CPU & memory from PostgreSQL</p></div>
-            <button className="text-action" onClick={() => setActive('Resource monitoring')}>View all <ChevronRight size={14} /></button>
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>RESOURCE</th><th>CPU</th><th>MEMORY</th><th>MONTHLY COST</th><th>STATUS</th></tr></thead>
-              <tbody>
-                {resources.slice(0, 5).map(r => (
-                  <tr key={r.id}>
-                    <td><div className="resource-name"><span className="resource-glyph"><Server size={15} /></span><div><b>{r.name}</b><small>{r.type} · {r.region}</small></div></div></td>
-                    <td><div className="util-cell"><div className="mini-progress"><i style={{ width: `${Math.min(100, r.cpu)}%`, background: r.cpu < 10 ? '#e9a23b' : '#6687f5' }} /></div><span>{r.cpu}%</span></div></td>
-                    <td>{r.memory}%</td>
-                    <td className="amount-cell">{money(r.monthly)}</td>
-                    <td><span className="pill pill-running">● {r.status}</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+      <div className="panel resource-panel" style={{ marginBottom: 14 }}>
+        <div className="panel-heading">
+          <div><h3>Resource utilization</h3><p>7-day average CPU & memory from PostgreSQL</p></div>
+          <button className="text-action" onClick={() => setActive('Resource monitoring')}>View all <ChevronRight size={14} /></button>
         </div>
-
-        <div className="panel alerts-panel">
-          <div className="panel-heading">
-            <div><h3>Needs your attention</h3><p>Anomalies & findings from PostgreSQL</p></div>
-            <span className="alert-count">{anomalies.length}</span>
-          </div>
-          <div className="alert-list">
-            {anomalies.slice(0, 4).map((a, idx) => (
-              <div className="alert-item" key={a.id || idx}>
-                <div className={`alert-symbol ${a.severity || 'red'}`}>
-                  {a.severity === 'amber' ? <Activity size={16} /> : <AlertTriangle size={16} />}
-                </div>
-                <div>
-                  <b>{a.title}</b>
-                  <span>{a.description}</span>
-                  <small>{a.day} · {a.service}</small>
-                </div>
-              </div>
-            ))}
-          </div>
-          <button className="text-action alert-link" onClick={openApproval}>Go to approval center <ChevronRight size={14} /></button>
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>RESOURCE</th><th>CPU</th><th>MEMORY</th><th>MONTHLY COST</th><th>STATUS</th></tr></thead>
+            <tbody>
+              {resources.slice(0, 5).map(r => (
+                <tr key={r.id}>
+                  <td><div className="resource-name"><span className="resource-glyph"><Server size={15} /></span><div><b>{r.name}</b><small>{r.type} · {r.region}</small></div></div></td>
+                  <td><div className="util-cell"><div className="mini-progress"><i style={{ width: `${Math.min(100, r.cpu)}%`, background: r.cpu < 10 ? '#e9a23b' : '#6687f5' }} /></div><span>{r.cpu}%</span></div></td>
+                  <td>{r.memory}%</td>
+                  <td className="amount-cell">{money(r.monthly)}</td>
+                  <td><span className="pill pill-running">● {r.status}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -327,15 +401,28 @@ function Dashboard({ setActive, openApproval, user, data, range, setRange, dbLiv
   );
 }
 
-function BillingPage({ data, range, setRange }) {
+function BillingPage({ data, range, setRange, onNotify }) {
   const { summary, spendTrend, services } = data;
+  const exportCsv = () => {
+    downloadCsv(`cloudwise-billing-${range}.csv`, ['Service', 'Share (%)', '30-Day Spend (INR)'], services.map(s => [s.name, s.share, s.amount]));
+    onNotify?.('Exported billing CSV.');
+  };
+  const exportJson = () => {
+    downloadFile(`cloudwise-billing-${range}.json`, JSON.stringify({ range, summary, services, spendTrend }, null, 2), 'application/json');
+    onNotify?.('Exported billing JSON.');
+  };
   return (
     <>
       <SectionTitle
         eyebrow="COST MANAGEMENT"
         title="Billing analytics"
         description="Understand where your cloud budget goes and spot unusual spending."
-        action={<button className="btn btn-secondary"><Download size={15} /> Export CSV</button>}
+        action={
+          <div className="welcome-actions">
+            <button className="btn btn-secondary" onClick={exportJson}><Download size={15} /> Export JSON</button>
+            <button className="btn btn-secondary" onClick={exportCsv}><Download size={15} /> Export CSV</button>
+          </div>
+        }
       />
       <div className="metric-grid three">
         <Metric label="30-day spend" value={money(summary.totalSpendInr)} change={`${Math.abs(summary.spendChangePct)}%`} direction={summary.spendChangePct <= 0 ? 'down' : 'up'} icon={Wallet} tone="blue" note="vs. prior 30 days" />
@@ -545,15 +632,32 @@ function AgentsPage({ data, onRefresh }) {
   );
 }
 
-function RecommendationsPage({ data, onSelect }) {
+function RecommendationsPage({ data, onSelect, onNotify }) {
   const { summary, recommendations } = data;
+  const exportCsv = () => {
+    downloadCsv(
+      'cloudwise-recommendations.csv',
+      ['ID', 'Resource', 'Issue', 'Action', 'Priority', 'Risk', 'Confidence (%)', 'Estimated Savings (INR/mo)', 'Status'],
+      recommendations.map(r => [r.id, r.resource, r.issue, r.action, r.priority, r.risk, r.confidence, r.saving, r.status])
+    );
+    onNotify?.('Exported recommendations CSV.');
+  };
+  const exportJson = () => {
+    downloadFile('cloudwise-recommendations.json', JSON.stringify(recommendations, null, 2), 'application/json');
+    onNotify?.('Exported recommendations JSON.');
+  };
   return (
     <>
       <SectionTitle
         eyebrow="ACTION CENTER"
         title="Optimization recommendations"
         description="Prioritized actions from your database to reduce cloud spend while protecting performance."
-        action={<button className="btn btn-secondary"><Download size={15} /> Export recommendations</button>}
+        action={
+          <div className="welcome-actions">
+            <button className="btn btn-secondary" onClick={exportJson}><Download size={15} /> Export JSON</button>
+            <button className="btn btn-secondary" onClick={exportCsv}><Download size={15} /> Export CSV</button>
+          </div>
+        }
       />
       <div className="metric-grid three">
         <Metric label="Potential monthly savings" value={money(summary.potentialSavingsInr)} change={`${summary.pendingCount} pending`} icon={TrendingUp} tone="green" note="awaiting approval" />
@@ -593,6 +697,10 @@ function RecommendationsPage({ data, onSelect }) {
 
 function ApprovalsPage({ data, onUpdateStatus, onResetApprovals }) {
   const { recommendations } = data;
+  const order = { Approved: 0, Rejected: 1, Pending: 2 };
+  const sortedRecommendations = [...recommendations].sort(
+    (a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2)
+  );
   return (
     <>
       <SectionTitle
@@ -622,7 +730,7 @@ function ApprovalsPage({ data, onUpdateStatus, onResetApprovals }) {
           <table>
             <thead><tr><th>REQUEST</th><th>RESOURCE</th><th>PROPOSED ACTION</th><th>SAVINGS / MO.</th><th>RISK</th><th>STATUS</th><th>ACTION</th></tr></thead>
             <tbody>
-              {recommendations.map(x => (
+              {sortedRecommendations.map(x => (
                 <tr key={x.id}>
                   <td><b>{x.id}</b></td>
                   <td>{x.resource}</td>
@@ -648,10 +756,70 @@ function ApprovalsPage({ data, onUpdateStatus, onResetApprovals }) {
   );
 }
 
-function ReportsPage() {
+function ReportsPage({ data, onNotify }) {
+  const { summary, services, resources, recommendations, spendTrend } = data;
+  const [selectedReport, setSelectedReport] = useState('Monthly cost report');
+
+  const reportSpecs = {
+    'Monthly cost report': {
+      headers: ['Service', 'Share (%)', '30-Day Spend (INR)'],
+      rows: services.map(s => [s.name, `${s.share}%`, money(s.amount)]),
+      rawRows: services.map(s => [s.name, s.share, s.amount]),
+      filename: 'cloudwise-monthly-cost-report',
+      subtitle: `30-day total: ${money(summary.totalSpendInr)} · Budget utilization: ${summary.budgetUtilPct}%`
+    },
+    'Resource efficiency report': {
+      headers: ['Resource', 'Type', 'Env', 'CPU (%)', 'Memory (%)', 'Monthly Cost', 'Finding'],
+      rows: resources.map(r => [r.name, r.type, r.region, `${r.cpu}%`, `${r.memory}%`, money(r.monthly), r.issue || 'Healthy']),
+      rawRows: resources.map(r => [r.name, r.type, r.region, r.cpu, r.memory, r.monthly, r.issue || 'Healthy']),
+      filename: 'cloudwise-resource-efficiency-report',
+      subtitle: `${summary.resourceCount} resources · ${summary.underutilizedCount} underutilized · Avg EC2 CPU ${summary.avgCpuPct}%`
+    },
+    'Optimization opportunity report': {
+      headers: ['ID', 'Resource', 'Action', 'Priority', 'Risk', 'Savings / Mo.', 'Status'],
+      rows: recommendations.map(r => [r.id, r.resource, r.action, r.priority, r.risk, money(r.saving), r.status]),
+      rawRows: recommendations.map(r => [r.id, r.resource, r.action, r.priority, r.risk, r.saving, r.status]),
+      filename: 'cloudwise-optimization-report',
+      subtitle: `${summary.pendingCount} pending (${money(summary.potentialSavingsInr)}/mo) · ${summary.approvedCount} approved`
+    },
+    'Forecast report': {
+      headers: ['Period', 'Actual (₹ Lakhs)', 'Forecast (₹ Lakhs)'],
+      rows: spendTrend.map(t => [t.month, t.actual ?? '—', t.forecast ?? '—']),
+      rawRows: spendTrend.map(t => [t.month, t.actual ?? '', t.forecast ?? '']),
+      filename: 'cloudwise-forecast-report',
+      subtitle: `Projected next month: ${money(summary.projectedNextMonthInr)} · Confidence: 91.4%`
+    }
+  };
+
+  const activeSpec = reportSpecs[selectedReport];
+
+  const handleExportCsv = () => {
+    downloadCsv(`${activeSpec.filename}.csv`, activeSpec.headers, activeSpec.rawRows);
+    onNotify?.(`Downloaded ${activeSpec.filename}.csv`);
+  };
+
+  const handleExportJson = () => {
+    downloadFile(
+      `${activeSpec.filename}.json`,
+      JSON.stringify({ report: selectedReport, generatedAt: new Date().toISOString(), summary, headers: activeSpec.headers, rows: activeSpec.rawRows }, null, 2),
+      'application/json'
+    );
+    onNotify?.(`Downloaded ${activeSpec.filename}.json`);
+  };
+
   return (
     <>
-      <SectionTitle eyebrow="INSIGHTS & EXPORTS" title="Reports" description="A consolidated view of cloud cost, utilization and optimization performance." />
+      <SectionTitle
+        eyebrow="INSIGHTS & EXPORTS"
+        title="Reports"
+        description="Prepare and export live reports from your PostgreSQL cloud_optimizer data."
+        action={
+          <div className="welcome-actions">
+            <button className="btn btn-secondary" onClick={handleExportJson}><Download size={15} /> Export JSON</button>
+            <button className="btn btn-primary" onClick={handleExportCsv}><Download size={15} /> Export CSV</button>
+          </div>
+        }
+      />
       <div className="report-grid">
         {[
           ['Monthly cost report', 'Spend by service, region and account', Wallet],
@@ -659,13 +827,42 @@ function ReportsPage() {
           ['Optimization opportunity report', 'Recommendations, risk and savings', Lightbulb],
           ['Forecast report', 'Projected spend and budget outlook', TrendingUp]
         ].map(([t, d, I]) => (
-          <div className="panel report-card" key={t}>
+          <div className="panel report-card" key={t} style={selectedReport === t ? { borderColor: '#526fe0', boxShadow: '0 0 0 2px #526fe01f' } : undefined}>
             <div className="report-icon"><I size={20} /></div>
             <h3>{t}</h3>
             <p>{d}</p>
-            <button className="text-action">Prepare report <ChevronRight size={14} /></button>
+            <button className="text-action" onClick={() => { setSelectedReport(t); onNotify?.(`Prepared ${t}`); }}>
+              {selectedReport === t ? 'Viewing report' : 'Prepare report'} <ChevronRight size={14} />
+            </button>
           </div>
         ))}
+      </div>
+
+      <div className="panel table-panel" style={{ marginTop: 16 }}>
+        <div className="panel-heading">
+          <div>
+            <h3>{selectedReport}</h3>
+            <p>{activeSpec.subtitle}</p>
+          </div>
+          <div className="welcome-actions">
+            <button className="btn btn-secondary" onClick={handleExportJson}><Download size={14} /> JSON</button>
+            <button className="btn btn-secondary" onClick={handleExportCsv}><Download size={14} /> CSV</button>
+          </div>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>{activeSpec.headers.map(h => <th key={h}>{h.toUpperCase()}</th>)}</tr>
+            </thead>
+            <tbody>
+              {activeSpec.rows.slice(0, 12).map((row, idx) => (
+                <tr key={idx}>
+                  {row.map((cell, j) => <td key={j} className={j === row.length - 1 ? 'amount-cell' : ''}>{cell}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </>
   );
@@ -758,6 +955,17 @@ export default function App() {
   const [range, setRange] = useState('90d');
   const [dashData, setDashData] = useState(FALLBACK_DATA);
   const [dbLive, setDbLive] = useState(false);
+  const [dismissedAlerts, setDismissedAlerts] = useState([]);
+
+  const activeAlerts = useMemo(
+    () => (dashData.anomalies || []).filter(a => !dismissedAlerts.includes(a.id)),
+    [dashData.anomalies, dismissedAlerts]
+  );
+
+  const dismissAlert = (id) => {
+    setDismissedAlerts(prev => [...prev, id]);
+    showToast('Alert acknowledged.');
+  };
 
   const showToast = (t) => {
     setToast(t);
@@ -788,7 +996,7 @@ export default function App() {
     try {
       localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(sessionUser));
       if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
-    } catch {}
+    } catch { }
     setUser(sessionUser);
     setActive('Overview');
     showToast(justSignedUp ? `Welcome to CloudWise AI, ${sessionUser.name}!` : `Signed in as ${sessionUser.name}`);
@@ -798,7 +1006,7 @@ export default function App() {
     try {
       localStorage.removeItem(AUTH_STORAGE_KEY);
       localStorage.removeItem(AUTH_TOKEN_KEY);
-    } catch {}
+    } catch { }
     setUser(null);
     setMobileOpen(false);
     setSelectedRec(null);
@@ -816,7 +1024,7 @@ export default function App() {
         showToast(`${id} marked as ${status} in PostgreSQL.`);
         return;
       }
-    } catch {}
+    } catch { }
 
     setDashData(prev => ({
       ...prev,
@@ -832,24 +1040,24 @@ export default function App() {
         await fetchDashboard(range);
         showToast('All recommendations reset to Pending in PostgreSQL.');
       }
-    } catch {}
+    } catch { }
   };
 
   const openApproval = () => setActive('Approval center');
 
   const page = useMemo(() => {
     switch (active) {
-      case 'Billing analytics': return <BillingPage data={dashData} range={range} setRange={setRange} />;
+      case 'Billing analytics': return <BillingPage data={dashData} range={range} setRange={setRange} onNotify={showToast} />;
       case 'Resource monitoring': return <ResourcesPage data={dashData} onRefresh={() => { fetchDashboard(range); showToast('Synced latest metrics from PostgreSQL.'); }} />;
       case 'Cost forecasting': return <ForecastPage data={dashData} range={range} setRange={setRange} />;
       case 'AI agent center': return <AgentsPage data={dashData} onRefresh={() => { fetchDashboard(range); showToast('Agent analysis refreshed from PostgreSQL.'); }} />;
-      case 'Recommendations': return <RecommendationsPage data={dashData} onSelect={setSelectedRec} />;
+      case 'Recommendations': return <RecommendationsPage data={dashData} onSelect={setSelectedRec} onNotify={showToast} />;
       case 'Approval center': return <ApprovalsPage data={dashData} onUpdateStatus={handleUpdateRecStatus} onResetApprovals={handleResetApprovals} />;
-      case 'Reports': return <ReportsPage />;
+      case 'Reports': return <ReportsPage data={dashData} onNotify={showToast} />;
       case 'Settings': return <SettingsPage />;
-      default: return <Dashboard setActive={setActive} openApproval={openApproval} user={user} data={dashData} range={range} setRange={setRange} dbLive={dbLive} />;
+      default: return <Dashboard setActive={setActive} openApproval={openApproval} user={user} data={dashData} range={range} setRange={setRange} dbLive={dbLive} alerts={activeAlerts} onDismissAlert={dismissAlert} />;
     }
-  }, [active, user, dashData, range, dbLive]);
+  }, [active, user, dashData, range, dbLive, activeAlerts]);
 
   if (!user) {
     return <AuthPage onLogin={handleLogin} />;
@@ -867,7 +1075,7 @@ export default function App() {
         pendingCount={dashData.summary.pendingCount}
       />
       <main className="main-area">
-        <Header active={active} onMenu={() => setMobileOpen(true)} dbLive={dbLive} />
+        <Header active={active} onMenu={() => setMobileOpen(true)} alerts={activeAlerts} onNavigate={setActive} onDismissAlert={dismissAlert} />
         <div className="page-content">
           {page}
           <footer className="footer">
