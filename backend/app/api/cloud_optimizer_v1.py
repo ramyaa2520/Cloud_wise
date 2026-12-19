@@ -190,6 +190,57 @@ def build_dashboard_payload(db: Session, range_key: str = "90d") -> dict:
     pending_recs = [r for r in recommendations if r["status"] == "Pending"]
     approved_recs = [r for r in recommendations if r["status"] == "Approved"]
     ec2_list = [r for r in resources if r["service"] == "EC2"]
+    idle_ec2 = [r for r in ec2_list if r["cpu"] < 10]
+    unused_ebs = [r for r in resources if r["issue"] == "unused_storage"]
+
+    # Enrich anomalies with live threshold alerts from current DB state
+    extra_alerts = []
+    if budget_util_pct >= 90:
+        extra_alerts.append({
+            "id": "alert-budget",
+            "day": latest_day,
+            "service": "Budget",
+            "title": "Monthly budget threshold exceeded" if budget_util_pct >= 100 else "Approaching monthly budget",
+            "description": f"30-day spend reached ₹{total_30_inr:,} ({budget_util_pct}% of ₹{round(budget_usd * USD_TO_INR):,} budget).",
+            "severity": "red" if budget_util_pct >= 100 else "amber",
+            "cost_inr": total_30_inr,
+            "target": "Billing analytics",
+        })
+    if pending_recs:
+        pending_sav = sum(r["saving"] for r in pending_recs)
+        extra_alerts.append({
+            "id": "alert-approvals",
+            "day": latest_day,
+            "service": "Governance",
+            "title": f"{len(pending_recs)} optimization approvals pending",
+            "description": f"Review pending actions to unlock ₹{pending_sav:,}/month in estimated savings.",
+            "severity": "blue",
+            "cost_inr": pending_sav,
+            "target": "Approval center",
+        })
+    if idle_ec2:
+        extra_alerts.append({
+            "id": "alert-idle-ec2",
+            "day": latest_day,
+            "service": "EC2",
+            "title": f"{len(idle_ec2)} idle compute instances detected",
+            "description": f"{idle_ec2[0]['name']} and {max(len(idle_ec2) - 1, 0)} others average under 10% CPU.",
+            "severity": "amber",
+            "cost_inr": sum(r["monthly"] for r in idle_ec2),
+            "target": "Resource monitoring",
+        })
+    if unused_ebs:
+        extra_alerts.append({
+            "id": "alert-unused-ebs",
+            "day": latest_day,
+            "service": "EBS",
+            "title": f"{len(unused_ebs)} unattached storage volumes",
+            "description": f"Unattached volumes are costing ₹{sum(r['monthly'] for r in unused_ebs):,}/month.",
+            "severity": "amber",
+            "cost_inr": sum(r["monthly"] for r in unused_ebs),
+            "target": "Recommendations",
+        })
+    anomalies = extra_alerts + anomalies
 
     return {
         "summary": {
