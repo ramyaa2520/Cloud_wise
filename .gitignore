@@ -11,3 +11,5 @@ __pycache__/
 .sf/
 .env.*
 !.env.example
+
+*.db
